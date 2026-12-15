@@ -21,6 +21,15 @@ jobs:
       - run: make fuzz FUZZTIME=5s
       - uses: ./
       - run: wag demo -plan wag-02/es256-v1 -json
-      - run: wag demo -junit > "$RUNNER_TEMP/wag.xml"
+      - uses: ./
+        id: report
+        with:
+          mode: demo
+          format: junit
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: wag-report
+          path: ${{ steps.report.outputs.report }}
+          if-no-files-found: error
       - run: go build -o wag ./cmd/wag
       - run: node interop/peer.mjs

@@ -111,6 +111,51 @@ func TestHTTPMetadata(t *testing.T) {
 	}
 }
 
+func TestConfiguredServer(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := ServerFixture{
+		Issuer: "https://ci.example/team", Audience: "https://auth.example/org",
+		Resource: "https://logs.example", DeniedResource: "https://audit.example",
+		Scope: "logs:view", DeniedScope: "logs:purge", TokenPath: "/exchange",
+	}
+	target, err := wag.NewServer(fixture.Audience, fixture.Resource, wag.Registration{
+		Partition: wag.Partition{Issuer: fixture.Issuer}, Key: &key.PublicKey, Scope: fixture.Scope,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/.well-known/oauth-authorization-server/org":
+			r.URL.Path = "/.well-known/oauth-authorization-server"
+		case "/exchange":
+			r.URL.Path = "/token"
+		default:
+			t.Errorf("unexpected endpoint %s", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		target.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	report, err := fixture.RunHTTP(srv.URL, key)
+	if err != nil || !report.Passed() {
+		t.Fatal("custom server exchange failed", err)
+	}
+	for _, id := range []string{"META-01", "AS-01", "AS-02", "AS-04", "AS-06", "AS-09", "AS-10"} {
+		expect(t, report, id, Pass)
+	}
+	for _, route := range []string{"//other.example/token", "/../token", "https://other.example/token", "/token?foo=bar"} {
+		fixture.TokenPath = route
+		if _, err := fixture.RunHTTP(srv.URL, key); err == nil {
+			t.Fatalf("accepted invalid route %q", route)
+		}
+	}
+}
+
 func TestHTTPLimits(t *testing.T) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {

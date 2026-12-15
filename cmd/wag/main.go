@@ -18,13 +18,19 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout)) }
+func main() {
+	if len(os.Args) == 3 && os.Args[1] == "action" {
+		os.Exit(action(os.Args[2]))
+	}
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout))
+}
 
 func run(args []string, in io.Reader, out io.Writer) int {
 	f := flag.NewFlagSet("wag", flag.ContinueOnError)
 	plan := f.String("plan", suite.Plan02, "versioned test plan")
 	strict := f.Bool("strict", false, "also fail on warnings and profile differences")
 	origin := f.String("origin", "", "isolated loopback test server origin")
+	config := f.String("server-config", "", "server identities, policy and endpoint paths (JSON)")
 	signing := f.String("signing-key", "", "disposable test issuer private key PEM")
 	nextPath := f.String("next-key", "", "pinned post-rotation public key PEM")
 	publication := f.String("publication", "", "issuer HTTPS JWKS snapshot JSON file")
@@ -50,7 +56,7 @@ server: -origin http://127.0.0.1:PORT -signing-key FILE`)
 		return 2
 	}
 	mode := args[0]
-	if (mode != "issuer" && (*nextPath != "" || *publication != "")) || (mode != "server" && (*origin != "" || *signing != "")) ||
+	if (mode != "issuer" && (*nextPath != "" || *publication != "")) || (mode != "server" && (*origin != "" || *signing != "" || *config != "")) ||
 		(mode != "issuer" && mode != "check" && (*keyPath != "" || *issuer != "" || *audience != "" || *claim != "" || *value != "")) {
 		f.Usage()
 		return 2
@@ -77,7 +83,24 @@ server: -origin http://127.0.0.1:PORT -signing-key FILE`)
 			fmt.Fprintln(os.Stderr, "invalid EC signing key")
 			return 2
 		}
-		report, err = suite.RunHTTP(*origin, key)
+		if *config == "" {
+			report, err = suite.RunHTTP(*origin, key)
+			break
+		}
+		file, e := os.Open(*config)
+		if e != nil {
+			fmt.Fprintln(os.Stderr, "expected a readable server-config JSON file")
+			return 2
+		}
+		defer func() { _ = file.Close() }()
+		var fixture suite.ServerFixture
+		dec := json.NewDecoder(file)
+		dec.DisallowUnknownFields()
+		if dec.Decode(&fixture) != nil || dec.Decode(new(any)) != io.EOF {
+			fmt.Fprintln(os.Stderr, "expected a single server-config object with known fields")
+			return 2
+		}
+		report, err = fixture.RunHTTP(*origin, key)
 	case "demo":
 		report, err = suite.Run(suite.Reference)
 	case "issuer", "check":

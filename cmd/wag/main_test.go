@@ -14,6 +14,7 @@ import (
 	"encoding/xml"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -111,6 +112,14 @@ func TestCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+	t.Setenv("GITHUB_WORKSPACE", workspace)
+	t.Setenv("RUNNER_TEMP", t.TempDir())
+	t.Setenv("GITHUB_OUTPUT", filepath.Join(workspace, "outputs"))
+	if err := os.WriteFile("test grant.jwt", []byte(grant), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		aud  string
 		code int
@@ -123,6 +132,28 @@ func TestCheck(t *testing.T) {
 		}
 		if strings.Contains(out.String(), grant) || strings.Contains(out.String(), "private-subject") {
 			t.Fatal("report disclosed assertion data")
+		}
+		inputs, err := json.Marshal(map[string]string{
+			"mode": "check", "format": "junit", "strict": "false", "plan": suite.Plan02,
+			"input-file": "test grant.jwt", "key": path, "issuer": suite.Issuer, "audience": tc.aud,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile("inputs.json", inputs, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := action("inputs.json"); got != tc.code {
+			t.Fatalf("action exit %d, expected %d", got, tc.code)
+		}
+		outputs, err := os.ReadFile("outputs")
+		if err != nil {
+			t.Fatal(err)
+		}
+		line, exit, _ := strings.Cut(string(outputs), "\n")
+		data, err := os.ReadFile(strings.TrimPrefix(line, "report="))
+		if err != nil || !strings.HasPrefix(exit, "exit-code="+strconv.Itoa(tc.code)+"\n") || !bytes.Contains(data, []byte("<testsuite")) || bytes.Contains(data, []byte(grant)) {
+			t.Fatal("missing or invalid action outputs", err)
 		}
 	}
 }

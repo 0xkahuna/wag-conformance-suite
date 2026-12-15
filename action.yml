@@ -1,9 +1,51 @@
 name: WAG Conformance Suite
-description: Set up the WAG CLI to test OAuth Workload Authorization Grant issuers and authorization servers in CI.
+description: Check signed workload grants, qualify issuers and test local OAuth authorization servers in CI.
 author: big-kahuna-burger
 branding:
   icon: shield
   color: blue
+inputs:
+  mode:
+    description: 'Operation: check, issuer, server, plan, demo or setup (install only)'
+    default: setup
+  plan:
+    description: Versioned WAG conformance profile
+    default: wag-02/es256-v1
+  strict:
+    description: Fail on warnings and profile differences
+    default: 'false'
+  format:
+    description: 'Report format: json, junit or text'
+    default: json
+  input-file:
+    description: Path to a fresh JWT (check) or JSON sample array (issuer)
+  issuer:
+    description: Expected workload issuer identifier
+  audience:
+    description: Expected authorization server issuer identifier
+  key:
+    description: Trusted P-256 public key PEM file
+  next-key:
+    description: Post-rotation public key PEM file for issuer mode
+  publication:
+    description: JWKS snapshot JSON file for issuer mode
+  claim:
+    description: Shared issuer partition claim name
+  value:
+    description: Expected partition claim value
+  origin:
+    description: Numeric loopback origin of the isolated authorization server
+  server-config:
+    description: JSON file defining server identities, policy and optional endpoint paths
+  signing-key:
+    description: Disposable test issuer private key PEM file for server mode
+outputs:
+  report:
+    description: Absolute path to the redacted report, if generated
+    value: ${{ steps.run.outputs.report }}
+  exit-code:
+    description: 'WAG exit code: 0 success, 1 violation, 2 inconclusive or invalid configuration'
+    value: ${{ steps.run.outputs.exit-code }}
 runs:
   using: composite
   steps:
@@ -11,11 +53,9 @@ runs:
       with:
         go-version-file: ${{ github.action_path }}/go.mod
         cache: false
-    - shell: bash
+    - id: run
+      working-directory: ${{ github.action_path }}
+      shell: go run -trimpath ./cmd/wag action {0}
       env:
         GOWORK: 'off'
-      run: |
-        cd "$GITHUB_ACTION_PATH"
-        bin=$(mktemp -d "$RUNNER_TEMP/wag.XXXXXXXX")
-        go build -trimpath -o "$bin/" ./cmd/wag
-        echo "$bin" >> "$GITHUB_PATH"
+      run: ${{ toJSON(inputs) }}

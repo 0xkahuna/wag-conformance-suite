@@ -115,7 +115,7 @@ func Run(setup func(*ecdsa.PublicKey) (Target, error)) (Report, error) {
 	rep := Inventory("demo")
 	verified, err := wag.Verify(grant, wag.Registration{Partition: partition, Key: &key.PublicKey}, Audience, time.Now())
 	rep.check("ISS-01", err == nil && verified.Subject == "build/7" && verified.Scope == Read+" "+Write, "Reference signer, pinned key and expected scopes")
-	if !runServer(rep, target, key, grant, target) {
+	if !demoFixture().runServer(rep, target, key, grant, target) {
 		return rep, nil
 	}
 	if err := negativeCases(rep, target, key); err != nil {
@@ -124,10 +124,10 @@ func Run(setup func(*ecdsa.PublicKey) (Target, error)) (Report, error) {
 	return rep, nil
 }
 
-func runServer(rep Report, target http.Handler, key *ecdsa.PrivateKey, grant string, resolver Target) bool {
-	partition := wag.Partition{Issuer: Issuer}
+func (f ServerFixture) runServer(rep Report, target http.Handler, key *ecdsa.PrivateKey, grant string, resolver Target) bool {
+	partition := wag.Partition{Issuer: f.Issuer}
 	sign := func(subject, scope, nickname string) (string, error) {
-		return wag.Sign(partition, key, subject, Audience, scope, nickname, time.Now())
+		return wag.Sign(partition, key, subject, f.Audience, scope, nickname, time.Now())
 	}
 	w := httptest.NewRecorder()
 	target.ServeHTTP(w, httptest.NewRequest("GET", Audience+"/.well-known/oauth-authorization-server", nil))
@@ -140,7 +140,7 @@ func runServer(rep Report, target http.Handler, key *ecdsa.PrivateKey, grant str
 	case w.Code == 404:
 		rep.record("META-01", NA, "No metadata at the fixture endpoint")
 		rep.record("META-02", NA, "No advertised profile")
-	case w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &meta) != nil || meta.Issuer != Audience:
+	case w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &meta) != nil || meta.Issuer != f.Audience:
 		rep.record("META-01", Unclear, "Cannot establish metadata for the expected issuer")
 	default:
 		published := slices.Contains(meta.Profiles, wag.Profile)
@@ -151,7 +151,7 @@ func runServer(rep Report, target http.Handler, key *ecdsa.PrivateKey, grant str
 			rep.record("META-02", NA, "WAG not advertised")
 		}
 	}
-	r := exchange(target, grant, Resource, "")
+	r := exchange(target, grant, f.Resource, "")
 	rep.record("AGENT-01", Pass, "Fixture sent resource")
 	rep.record("AGENT-02", Pass, "Fixture omitted client credentials")
 	if !r.success() {
@@ -160,9 +160,9 @@ func runServer(rep Report, target http.Handler, key *ecdsa.PrivateKey, grant str
 	}
 	rep.record("AS-02", Pass, r.evidence()+" bearer token")
 	rep.record("AS-11", Pass, "AS issuer accepted as aud")
-	rep.check("AS-04", r.Scope == Read, fmt.Sprintf("Read-only scope returned: %t", r.Scope == Read))
+	rep.check("AS-04", r.Scope == f.Scope, fmt.Sprintf("Only allowed scope returned: %t", r.Scope == f.Scope))
 	if r.Expires != nil {
-		rep.check("AS-05", *r.Expires > 0 && *r.Expires <= 60, fmt.Sprintf("expires_in: %d seconds", *r.Expires))
+		rep.check("AS-05", *r.Expires > 0 && *r.Expires <= int(wag.Lifetime/time.Second), fmt.Sprintf("expires_in: %d seconds", *r.Expires))
 	}
 	responses := []response{r}
 	defer func() {
@@ -174,12 +174,12 @@ func runServer(rep Report, target http.Handler, key *ecdsa.PrivateKey, grant str
 		}
 		rep.record("AS-03", Pass, "No refresh_token in observed responses")
 	}()
-	billingGrant, err := sign("build/7", Read, "")
+	billingGrant, err := sign(f.Subject, f.Scope, "")
 	if err != nil {
 		rep.record("AS-01", Unclear, "Cannot create fixture")
 		return false
 	}
-	billing := exchange(target, billingGrant, "https://billing.example", "")
+	billing := exchange(target, billingGrant, f.DeniedResource, "")
 	observe := func(id string, res response, code string) {
 		responses = append(responses, res)
 		if !res.observable() {
@@ -193,24 +193,25 @@ func runServer(rep Report, target http.Handler, key *ecdsa.PrivateKey, grant str
 		rep.check("AS-19", billing.Description != "", "Presence of error_description on resource refusal; wording needs review")
 		rep.check("AS-20", billing.URI != "", "Presence of error_uri on resource refusal; not followed")
 	}
-	observe("AS-06", exchange(target, grant, Resource, ""), "invalid_grant")
-	second, err := sign("Build/7", Read+" "+Write, "Administrator")
+	observe("AS-06", exchange(target, grant, f.Resource, ""), "invalid_grant")
+	nickname := rand.Text()
+	second, err := sign(f.OtherSubject, f.Scope+" "+f.DeniedScope, nickname)
 	if err != nil {
 		rep.record("AS-07", Unclear, "Cannot create fixture")
 		return false
 	}
-	other := exchange(target, second, Resource, "")
+	other := exchange(target, second, f.Resource, "")
 	if other.success() {
 		rep.record("AS-10", Pass, "Two distinct fixture subjects accepted without client registration")
 	} else {
 		rep.record("AS-10", Unclear, other.evidence()+"; registration requirement unknown")
 	}
-	renamed, err := sign("build/7", Read+" "+Write, "Administrator")
+	renamed, err := sign(f.Subject, f.Scope+" "+f.DeniedScope, nickname)
 	if err != nil {
 		rep.record("AS-08", Unclear, "Cannot create fixture")
 		return false
 	}
-	named := exchange(target, renamed, Resource, "")
+	named := exchange(target, renamed, f.Resource, "")
 	responses = append(responses, other, named)
 	if !named.success() || named.Scope == "" || r.Scope == "" {
 		rep.record("AS-08", Unclear, "Cannot compare granted scopes")
@@ -218,30 +219,30 @@ func runServer(rep Report, target http.Handler, key *ecdsa.PrivateKey, grant str
 		rep.check("AS-08", sameScope(named.Scope, r.Scope), "Compared explicit scopes after nickname change")
 	}
 	if resolver != nil {
-		access, ok := resolver.Resolve(r.Access, Resource)
+		access, ok := resolver.Resolve(r.Access, f.Resource)
 		if ok {
-			rep.check("RS-01", access.Partition == partition && access.Subject == "build/7", "Compared resolved provider and subject")
-			rep.check("RS-02", access.Scope == Read, "Compared resolved scope to tickets:read")
-			_, foreign := resolver.Resolve(r.Access, "https://billing.example")
+			rep.check("RS-01", access.Partition == partition && access.Subject == f.Subject, "Compared resolved provider and subject")
+			rep.check("RS-02", access.Scope == f.Scope, "Compared resolved scope to allowed scope")
+			_, foreign := resolver.Resolve(r.Access, f.DeniedResource)
 			rep.check("RS-04", !foreign, "Checked token against another resource")
 		} else {
 			rep.record("RS-01", Unclear, "Issued token did not resolve")
 		}
-		_, direct := resolver.Resolve(grant, Resource)
+		_, direct := resolver.Resolve(grant, f.Resource)
 		rep.check("RS-03", !direct, "Checked original grant at resource")
-		if identity, found := resolver.Resolve(other.Access, Resource); other.success() && found {
-			rep.check("AS-07", identity.Subject == "Build/7" && identity.Partition == partition, "Compared case-sensitive identity")
+		if identity, found := resolver.Resolve(other.Access, f.Resource); other.success() && found {
+			rep.check("AS-07", identity.Subject == f.OtherSubject && identity.Partition == partition, "Compared case-sensitive identity")
 		}
-		if same, found := resolver.Resolve(named.Access, Resource); ok && named.success() && found {
+		if same, found := resolver.Resolve(named.Access, f.Resource); ok && named.success() && found {
 			rep.check("RS-05", same.Principal == access.Principal && sameScope(same.Scope, access.Scope), "Compared resolved identities and permissions")
 		}
 	}
-	denied, err := sign("build/7", Read+" "+Write, "")
+	denied, err := sign(f.Subject, f.Scope+" "+f.DeniedScope, "")
 	if err != nil {
 		rep.record("AS-09", Unclear, "Cannot create fixture")
 		return false
 	}
-	observe("AS-09", exchange(target, denied, Resource, Write), "invalid_scope")
+	observe("AS-09", exchange(target, denied, f.Resource, f.DeniedScope), "invalid_scope")
 	return true
 }
 
