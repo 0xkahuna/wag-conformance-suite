@@ -9,18 +9,22 @@ The baseline is [draft-carleton-workload-authz-grant-02](https://www.ietf.org/ar
 
 ## Quick start with GitHub Actions
 
-Add these steps to an Ubuntu job. The first step adds `wag` to `PATH`. The second runs a reference exchange using disposable keys, with no checkout, credentials or external server required.
+Check a fresh assertion from your issuer. Set `WAG_ISSUER` and `WAG_AUDIENCE` as repository variables. Have your test harness write a disposable grant and an independently pinned public key to the runner's temporary directory before this step. Pass file paths, never tokens or private key contents.
 
 ```yaml
-- name: Set up WAG Conformance Suite
-  uses: 0xkahuna/wag-conformance-suite@v0.2.1
-- name: Run reference exchange
-  run: wag demo
-- name: Generate JUnit report
-  run: wag demo -junit > wag-results.xml
+- name: Verify workload grant
+  id: wag
+  uses: 0xkahuna/wag-conformance-suite@9738effe24eeba09e13f1daa72de345c4d19e95f
+  with:
+    mode: check
+    issuer: ${{ vars.WAG_ISSUER }}
+    audience: ${{ vars.WAG_AUDIENCE }}
+    key: ${{ runner.temp }}/issuer-public.pem
+    input-file: ${{ runner.temp }}/grant.jwt
+    format: junit
 ```
 
-The demo tests the reference implementation only. [Connect your provider](#connect-a-provider) to check your own system, or copy the [SHA-pinned workflow](#github-actions) to save the JUnit report as an artifact.
+For a short-lived grant, run the action without inputs before minting it to warm the Go build cache. For [multiple samples](#qualify-an-issuer-across-grants), switch to `mode: issuer` and point `input-file` at the sample array. For a [server](#test-another-authorization-server), provide its local origin, policy file and disposable signing key instead.
 
 ## Try the exchange
 
@@ -74,7 +78,20 @@ On macOS substitute the Darwin filename. On Windows compare `Get-FileHash .\wag-
 
 ### GitHub Actions
 
-Save this as `.github/workflows/wag.yml`. The setup action installs Go on the runner, builds the CLI from the pinned revision and adds `wag` to `PATH`. The demo needs no repository checkout.
+The action runs in Go. Paths are relative to the calling workspace unless absolute. It fails the step on violations or missing evidence that prevents a verdict. Use `steps.wag.outputs.exit-code` to distinguish violations (`1`) from inconclusive runs or invalid settings (`2`). The `report` output points to the report file when one was generated, including on violations.
+
+| Mode              | Inputs                                                                                                   |
+| ----------------- | -------------------------------------------------------------------------------------------------------- |
+| `check`           | `issuer`, `audience`, `key`, `input-file` (JWT). Optionally supply `claim` and `value` together.         |
+| `issuer`          | Same inputs with JSON samples. Optional `next-key` and `publication` files for rotation and JWKS checks. |
+| `server`          | `origin`, `server-config`, `signing-key`                                                                 |
+| `plan`            | List the checks without running them.                                                                    |
+| `demo`            | Run only the reference exchange.                                                                         |
+| `setup` (default) | Install `wag` on `PATH` without evaluating a provider.                                                   |
+
+Set `format` to `json` (default), `junit` or `text`. Set `strict: 'true'` to fail on warnings and profile differences. The default `plan` is `wag-02/es256-v1`.
+
+To try report collection without a provider, save this as `.github/workflows/wag.yml`:
 
 ```yaml
 name: WAG smoke test
@@ -85,13 +102,16 @@ jobs:
   wag:
     runs-on: ubuntu-latest
     steps:
-      - uses: 0xkahuna/wag-conformance-suite@d0acc703cbd018816903e1f86fd64e4937b2362e
-      - run: wag demo -plan wag-02/es256-v1 -junit > wag.xml
+      - uses: 0xkahuna/wag-conformance-suite@9738effe24eeba09e13f1daa72de345c4d19e95f
+        id: wag
+        with:
+          mode: demo
+          format: junit
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
+        if: always() && steps.wag.outputs.report != ''
         with:
           name: wag-report
-          path: wag.xml
+          path: ${{ steps.wag.outputs.report }}
 ```
 
 Keep the CLI exit code as the CI gate. `-junit` writes one XML test case per check. Only `PASS` counts as passed. `INCONCLUSIVE` produces an error. Warnings and profile differences are skipped unless `-strict` makes them failures. Untested and inapplicable checks are skipped. A setup error can leave the report empty.
@@ -105,7 +125,7 @@ Keep the CLI exit code as the CI gate. `-junit` writes one XML test case per che
 | A disposable local OAuth server                 | [`server`](#test-another-authorization-server) | Redemption, denials, metadata and replay policy |
 | A Go handler and resource token resolver        | [Go adapter](#go-adapter)                      | Resource authorization and malformed grants     |
 
-In CI, start your fixture and wait for readiness before replacing `wag demo` with the matching command below. Generate fresh samples in the same job. Upload only the report, never the input files. For an executable example of both roles see [the Node fixture](interop/peer.mjs).
+In CI, start your fixture and wait for readiness before testing it. Generate fresh samples in the same job. Upload only the report, never the input files. For an executable example of both roles see [the Node fixture](interop/peer.mjs).
 
 ## Check a separate issuer
 
@@ -141,10 +161,35 @@ For optional `-publication`, supply a capture like `{"issuer":"https://build.exa
 
 ## Test another authorization server
 
-Use an isolated local server with a disposable P-256 test key. Register its public half for `https://build.example` once, with no per-agent registration. Configure `https://partner.example` as the logical server issuer. Allow only `tickets:read` at `https://tickets.example`. Expose `GET /.well-known/oauth-authorization-server` and `POST /token` on a numeric loopback address.
+Start an isolated server with the public half of a disposable P-256 key registered for the test issuer. Set `WAG_ORIGIN` in your job to the numeric loopback HTTP origin, including its port. The logical HTTPS identifiers below are never network destinations.
+
+```yaml
+- uses: 0xkahuna/wag-conformance-suite@9738effe24eeba09e13f1daa72de345c4d19e95f
+  id: wag
+  with:
+    mode: server
+    origin: ${{ env.WAG_ORIGIN }}
+    server-config: wag.json
+    signing-key: ${{ runner.temp }}/test-key.pem
+```
+
+Create `wag.json` in the workspace using your server's policy. These six values are examples. The two resources and the two individual scopes must each be distinct.
+
+```json
+{
+  "issuer": "https://build.example",
+  "audience": "https://partner.example/oidc",
+  "resource": "https://tickets.example",
+  "denied-resource": "https://billing.example",
+  "scope": "tickets:read",
+  "denied-scope": "tickets:write"
+}
+```
+
+With that audience, the runner posts to `/oidc/token` and checks `/.well-known/oauth-authorization-server/oidc`. Override `token-path` and `metadata-path` with absolute paths if needed. The runner generates two subjects differing only in case unless you supply `subject` and `other-subject` together. The Action requires `server-config`; only the legacy CLI invocation without that flag uses the reference fixture.
 
 ```sh
-./wag server -origin http://127.0.0.1:8080 -signing-key - -json < disposable-test-key.pem
+./wag server -origin "$WAG_ORIGIN" -server-config wag.json -signing-key - -json < disposable-test-key.pem
 ```
 
 The CLI signs locally and sends form requests. It does not send the private key. The transport rejects paths, DNS names and non-loopback origins, ignores proxies and redirects, and limits each reply to four seconds and 64 KiB of body data. `server` checks ordinary exchanges, denials, replay policy and metadata. Only the in-process adapter checks malformed grant variants and resolves opaque tokens.
