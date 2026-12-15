@@ -23,3 +23,7 @@ node interop/peer.mjs
 ```
 
 Keep pull requests focused on one behavior. Include the relevant check IDs and explain any verdict changes. For a fuzz regression, include the minimized synthetic input and the fix. See [reproducing fuzz failures](README.md#reproduce-a-fuzz-failure).
+
+## Prepare a release
+
+Run `make dist` to cross-compile the six standalone binaries and generate `dist/SHA256SUMS` with `shasum`. For distribution, run **Actions → Prepare WAG release** on `main` with a new version such as `v0.2.0`. The workflow tests the checkout, builds and attests the assets, and creates an unpublished draft. Check the target commit, compatibility statement, checksums and release notes before publishing. Never reuse a tag.

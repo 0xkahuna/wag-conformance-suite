@@ -9,7 +9,17 @@ The baseline is [draft-carleton-workload-authz-grant-02](https://www.ietf.org/ar
 
 ## Try the exchange
 
-From this checkout, with Go 1.27.5 or later:
+With Go 1.27.5 or later, run the latest release without cloning this repository:
+
+```sh
+go run github.com/0xkahuna/wag-conformance-suite/cmd/wag@latest demo
+```
+
+Look for `FAIL=0`. The reference server deliberately omits a remediation URI (`AS-20`), so a warning is expected. The demo checks the reference exchange only. To test your own implementation, choose a [provider integration](#connect-a-provider).
+
+For repeated use, run `go install github.com/0xkahuna/wag-conformance-suite/cmd/wag@latest` and put your Go bin directory on `PATH`. Use `wag` instead of `./wag` below. For [binary downloads and GitHub Actions](#install-without-a-local-go-toolchain), use a revision that includes those features. The original v0.1.0 release is source-only and lacks `-junit`.
+
+To build this checkout instead:
 
 ```sh
 go build -o wag ./cmd/wag
@@ -25,6 +35,62 @@ The first build downloads the Go dependency. The binary runs offline with dispos
 3. The suite resolves that token against the resource, checks its identity and permissions, and checks that the grant itself cannot serve as an API token. It also checks a second subject, a changed nickname, restricted scopes, replay and invalid assertions.
 
 The resource check is a token lookup, not a live business API call. The server is in memory: restart clears access tokens and replay state. Do not deploy this handler as a production service.
+
+## Install without a local Go toolchain
+
+### Release binaries
+
+From [Releases](https://github.com/0xkahuna/wag-conformance-suite/releases), download `SHA256SUMS` and the matching binary from the same release. Choose `amd64` for Intel/AMD or `arm64` for Apple silicon and Windows or Linux on ARM.
+
+| System  | Binary names                                     |
+| ------- | ------------------------------------------------ |
+| Linux   | `wag-linux-amd64`, `wag-linux-arm64`             |
+| macOS   | `wag-darwin-amd64`, `wag-darwin-arm64`           |
+| Windows | `wag-windows-amd64.exe`, `wag-windows-arm64.exe` |
+
+Verify the checksum before running. For example, on Linux x86-64:
+
+```sh
+grep '  wag-linux-amd64$' SHA256SUMS | shasum -a 256 -c - &&
+  chmod +x wag-linux-amd64 && ./wag-linux-amd64 demo
+```
+
+On macOS substitute the Darwin filename. On Windows compare `Get-FileHash .\wag-windows-amd64.exe -Algorithm SHA256` with the matching line, then run `.\wag-windows-amd64.exe demo`. To verify build provenance separately with GitHub CLI, run `gh attestation verify wag-linux-amd64 -R 0xkahuna/wag-conformance-suite` with your filename.
+
+### GitHub Actions
+
+Save this as `.github/workflows/wag.yml`. The setup action installs Go on the runner, builds the CLI from the pinned revision and adds `wag` to `PATH`. The demo needs no repository checkout.
+
+```yaml
+name: WAG smoke test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  wag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: 0xkahuna/wag-conformance-suite@d0acc703cbd018816903e1f86fd64e4937b2362e
+      - run: wag demo -plan wag-02/es256-v1 -junit > wag.xml
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: wag-report
+          path: wag.xml
+```
+
+Keep the CLI exit code as the CI gate. `-junit` writes one XML test case per check. Only `PASS` counts as passed. `INCONCLUSIVE` produces an error. Warnings and profile differences are skipped unless `-strict` makes them failures. Untested and inapplicable checks are skipped. A setup error can leave the report empty.
+
+## Connect a provider
+
+| What you have                                   | What to run                                    | What it can establish                           |
+| ----------------------------------------------- | ---------------------------------------------- | ----------------------------------------------- |
+| One fresh assertion and a trusted public key    | [`check`](#check-a-separate-issuer)            | Signature, audience and claims                  |
+| Ordered samples and independent workload labels | [`issuer`](#qualify-an-issuer-across-grants)   | Identity continuity, reassignment and rotation  |
+| A disposable local OAuth server                 | [`server`](#test-another-authorization-server) | Redemption, denials, metadata and replay policy |
+| A Go handler and resource token resolver        | [Go adapter](#go-adapter)                      | Resource authorization and malformed grants     |
+
+In CI, start your fixture and wait for readiness before replacing `wag demo` with the matching command below. Generate fresh samples in the same job. Upload only the report, never the input files. For an executable example of both roles see [the Node fixture](interop/peer.mjs).
 
 ## Check a separate issuer
 
@@ -76,7 +142,14 @@ The target supplies `http.Handler` for `GET /.well-known/oauth-authorization-ser
 
 ## Interpret a report
 
-Pin `-plan wag-02/es256-v1` in CI. This is the only supported plan and the default. Unknown plans stop before execution. `plan -json` lists the inventory without running it. Compare reports by plan and ID. JSON includes `draft`, `plan`, `mode` and `results` with `id`, `role`, `section`, `strength`, `check`, `status` and redacted `evidence`. This replaces the old `passed` boolean. `check` produces an issuer report. Text output counts untested rows without printing each one.
+Pin `-plan wag-02/es256-v1` in CI. This is the only supported plan and the default. Unknown plans stop before execution. `plan -json` lists the inventory without running it. Compare reports by plan and ID. `check` produces an issuer report. Text output counts untested rows without printing each one.
+
+Use `-json` for the [version 1 JSON Schema](report-v1.schema.json). The schema versions the report format independently of the protocol plan. Consumers should ignore additional fields. Removing required fields, changing their types or changing the verdict vocabulary requires a new schema version. To require a particular observation, test it explicitly after checking the CLI exit code:
+
+```sh
+./wag demo -json > report.json &&
+  jq -e 'any(.results[]; .id == "AS-02" and .status == "PASS")' report.json
+```
 
 | Status           | Meaning                                                           |
 | ---------------- | ----------------------------------------------------------------- |
