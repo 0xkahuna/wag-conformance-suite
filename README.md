@@ -1,0 +1,123 @@
+# Workload Authorization Grant conformance suite
+
+Check a signed workload grant or exercise a complete local exchange with a reference issuer and authorization server. A workload acts as itself. The server trusts its platform once, then decides what each workload can do without registering a client per workload.
+
+The baseline is [draft-carleton-workload-authz-grant-02](https://www.ietf.org/archive/id/draft-carleton-workload-authz-grant-02.html), an exploratory Internet-Draft. This suite checks a specific ES256 interoperability profile. Passing is neither IETF certification nor a production readiness assessment.
+
+## Try the exchange
+
+From this checkout, with Go 1.27.5 or later:
+
+```sh
+go build -o wag ./cmd/wag
+./wag plan -plan wag-02/es256-v1
+./wag demo
+./wag demo -json
+```
+
+The first build downloads the Go dependency. The binary runs offline with disposable keys. `demo` sends form-encoded requests directly to a local HTTP handler. No sockets, account, database or standing secrets are needed.
+
+1. `build.example` signs a grant for `build/7`, addressed to `partner.example`, with `tickets:read tickets:write`.
+2. The partner recognizes the issuer, verifies the grant and limits access to `tickets:read`. It issues an opaque access token for `tickets.example` without a refresh token.
+3. The suite resolves that token against the resource, checks its identity and permissions, and checks that the grant itself cannot serve as an API token. It also checks a second subject, a changed nickname, restricted scopes, replay and invalid assertions.
+
+The resource check is a token lookup, not a live business API call. The server is in memory: restart clears access tokens and replay state. Do not deploy this handler as a production service.
+
+## Check a separate issuer
+
+Supply one fresh compact JWT on stdin. Obtain the trusted P-256 public key (PEM SubjectPublicKeyInfo) independently of the assertion. Use test credentials only. Never put a grant in a command argument or a report.
+
+```sh
+./wag check -issuer https://build.example \
+  -audience https://partner.example/oidc -key issuer-public.pem -json < grant.jwt
+```
+
+For a shared issuer add, for example, `-claim tenant -value blue`. Exact issuer, partition and audience strings matter, including trailing slashes. The checker uses the current clock. It does not download keys, consume the assertion, check previous use or contact a token endpoint. A successful check says nothing about a server's acceptance policy.
+
+## Qualify an issuer across grants
+
+Collect fresh assertions in order from one provider partition. Supply independent workload labels from your test harness, never labels derived from `sub`. For example, issue twice for the same workload across a key rotation, retire it, then provision a different workload. Replace the placeholders with distinct compact JWTs:
+
+```json
+[
+  { "workload": "first", "assertion": "<original>" },
+  { "workload": "first", "assertion": "<replacement key>", "rotated": true, "retire_after": true },
+  { "workload": "second", "assertion": "<new workload>", "rotated": true }
+]
+```
+
+```sh
+./wag issuer -issuer https://build.example -audience https://partner.example \
+  -key current.pem -next-key next.pem -publication snapshot.json -json < samples.json
+```
+
+`-next-key` is optional. Once `rotated` is true all later samples must use the second pin. `retire_after` marks the final issuance for that identity. Without later evidence the retirement check stays untested. A repeated label and a different label are needed to demonstrate both stability and uniqueness. Each sample must still be valid at evaluation time. Limit assertions to 64 KiB each and stdin to 1 MiB.
+
+For optional `-publication`, supply a capture like `{"issuer":"https://build.example","jwks_uri":"https://build.example/keys","jwks":{"keys":[]}}` with the actual public JWKs in `keys`. Capture the overlap window when testing two keys. The suite compares both pins to the capture. It never trusts the capture for signature verification or fetches the URL. The operator establishes the capture's provenance.
+
+## Test another authorization server
+
+Use an isolated local server with a disposable P-256 test key. Register its public half for `https://build.example` once, with no per-agent registration. Configure `https://partner.example` as the logical server issuer. Allow only `tickets:read` at `https://tickets.example`. Expose `GET /.well-known/oauth-authorization-server` and `POST /token` on a numeric loopback address.
+
+```sh
+./wag server -origin http://127.0.0.1:8080 -signing-key - -json < disposable-test-key.pem
+```
+
+The CLI signs locally and sends form requests. It does not send the private key. The transport rejects paths, DNS names and non-loopback origins, ignores proxies and redirects, and limits each reply to four seconds and 64 KiB of body data. `server` checks ordinary exchanges, denials, replay policy and metadata. Only the in-process adapter checks malformed grant variants and resolves opaque tokens.
+
+### Go adapter
+
+Use [`suite.Run`](suite/suite.go) in a local Go test. Replace `suite.Reference` with a setup function taking the suite's ephemeral `*ecdsa.PublicKey` and returning `(suite.Target, error)`. Register `suite.Issuer` once, configure `suite.Audience`, allow only `suite.Read` at `suite.Resource`, and start with no workloads. Do not share the issuer private key with the target.
+
+The target supplies `http.Handler` for `GET /.well-known/oauth-authorization-server` and `POST /token`, and `Resolve(token, resource string) (wag.Access, bool)` for the resource's view of an access token. The resolver should use the target's own validation or lookup, never the expected answer. The runner assumes a fresh local target and doesn't scan remote endpoints. `ISS-01` checks the suite's signer; use `wag check` for a separate signer.
+
+## Interpret a report
+
+Pin `-plan wag-02/es256-v1` in CI. This is the only supported plan and the default. Unknown plans stop before execution. `plan -json` lists the inventory without running it. Compare reports by plan and ID. JSON includes `draft`, `plan`, `mode` and `results` with `id`, `role`, `section`, `strength`, `check`, `status` and redacted `evidence`. This replaces the old `passed` boolean. `check` produces an issuer report. Text output counts untested rows without printing each one.
+
+| Status           | Meaning                                                           |
+| ---------------- | ----------------------------------------------------------------- |
+| PASS             | Observed behavior matched this check.                             |
+| FAIL             | Observed violation of a required or applicable conditional check. |
+| WARNING          | Recommendation missed.                                            |
+| PROFILE_MISMATCH | Different policy or optional behavior.                            |
+| NOT_APPLICABLE   | A known condition does not apply.                                 |
+| NOT_TESTED       | No observation. Require explicit PASS for coverage gates.         |
+| INCONCLUSIVE     | The attempt lacked usable evidence, e.g. no baseline exchange.    |
+
+Exit **1** for failures, also warnings and profile mismatches with `-strict`. Otherwise exit **2** for inconclusive results, no observations, invalid input or setup errors. Exit **0** otherwise, including successful inventory listing. Neither mode treats untested rows as passes.
+
+See the [coverage map](PROFILE.md). To reproduce both independent roles, build the CLI above and run the Node 24 fixture. It uses only built-in modules, generates disposable keys and starts its own loopback server. Node is not needed by the CLI.
+
+```sh
+go test -race ./...
+node interop/peer.mjs
+```
+
+## Test redemption and expiry
+
+`go test ./suite -run TestRedemptionTimeline` runs two callers at the same virtual instant using `testing/synctest`. Only one can redeem the grant. The test checks access one nanosecond before expiry and exactly at expiry, while another grant remains active. It covers one in-memory server, not distributed replicas.
+
+## Reproduce a fuzz failure
+
+Ordinary Go tests replay the seeds for grant validity, issuer history and redemption. `make fuzz` explores new inputs for ten seconds per target by default. Pushes and pull requests run `make fuzz FUZZTIME=5s`. [WAG fuzzing](.github/workflows/fuzz.yml) runs longer checks nightly at 02:17 UTC or on manual dispatch. To explore one target locally:
+
+```sh
+go test ./suite -run '^$' -fuzz '^FuzzIssuerHistory$' -fuzztime=60s -parallel=2
+```
+
+If a run finds a failure, extract the `fuzz-inputs` artifact at the repository root and run the `go test -run` command from the failure log in the affected package. Commit the minimized input with the fix. The inputs contain time offsets or synthetic event bytes. Tests generate disposable keys and signed grants in memory.
+
+## Code style
+
+With Go, Node 24, pnpm and Make installed, run `make fmt` to rewrite files or `make check` to run the same read-only checks as CI. `make fmt-check` checks formatting alone. The first run downloads the tools pinned in the Makefile.
+
+Go uses gofumpt with extra rules. Prettier formats the Node fixture, workflows, Markdown and configuration. Editors can read `.editorconfig` for indentation and line endings. `make check` also checks the Node fixture's syntax and runs `make lint`.
+
+`make lint` runs `go vet` and golangci-lint, including its bundled Staticcheck with all checks enabled. [The lint configuration](.golangci.yml) adds checks for response body leaks, error handling, spelling and redundant assignments or conversions. Any `nolint` directive must name the linter and explain the exception.
+
+## License
+
+Copyright 2026 big-kahuna-burger
+
+Licensed under the [Apache License, Version 2.0](LICENSE).

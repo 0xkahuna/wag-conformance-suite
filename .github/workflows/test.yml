@@ -1,0 +1,24 @@
+name: WAG profile
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - run: make check
+      - run: go test -race ./...
+      - run: make fuzz FUZZTIME=5s
+      - run: go build -o wag ./cmd/wag
+      - run: ./wag demo -plan wag-02/es256-v1 -json
+      - run: node interop/peer.mjs

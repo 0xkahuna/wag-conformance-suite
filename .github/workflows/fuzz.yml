@@ -1,0 +1,29 @@
+name: WAG fuzzing
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+      - run: go test . -run '^$' -fuzz '^FuzzGrantWindow$' -fuzztime=60s -parallel=2
+      - run: go test ./suite -run '^$' -fuzz '^FuzzIssuerHistory$' -fuzztime=60s -parallel=2
+      - run: go test ./suite -run '^$' -fuzz '^FuzzRedemptionTrace$' -fuzztime=60s -parallel=2
+      - name: Save new regression inputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-inputs
+          path: |
+            testdata/fuzz/FuzzGrantWindow/*
+            suite/testdata/fuzz/FuzzIssuerHistory/*
+            suite/testdata/fuzz/FuzzRedemptionTrace/*
+          if-no-files-found: ignore
