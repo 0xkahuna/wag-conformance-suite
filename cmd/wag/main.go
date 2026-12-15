@@ -29,6 +29,7 @@ func run(args []string, in io.Reader, out io.Writer) int {
 	nextPath := f.String("next-key", "", "pinned post-rotation public key PEM")
 	publication := f.String("publication", "", "issuer HTTPS JWKS snapshot JSON file")
 	asJSON := f.Bool("json", false, "print machine-readable results")
+	asJUnit := f.Bool("junit", false, "print JUnit XML instead of text or JSON")
 	keyPath := f.String("key", "", "trusted ES256 public key file (PEM)")
 	issuer := f.String("issuer", "", "expected provider identifier")
 	audience := f.String("audience", "", "expected authorization server issuer")
@@ -44,7 +45,7 @@ server: -origin http://127.0.0.1:PORT -signing-key FILE`)
 		f.Usage()
 		return 2
 	}
-	if err := f.Parse(args[1:]); err != nil || f.NArg() != 0 || *plan != suite.Plan02 {
+	if err := f.Parse(args[1:]); err != nil || f.NArg() != 0 || *plan != suite.Plan02 || (*asJSON && *asJUnit) {
 		f.Usage()
 		return 2
 	}
@@ -138,11 +139,16 @@ server: -origin http://127.0.0.1:PORT -signing-key FILE`)
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
-	if *asJSON {
+	switch {
+	case *asJUnit:
+		if writeJUnit(out, report, *strict) != nil {
+			return 2
+		}
+	case *asJSON:
 		if json.NewEncoder(out).Encode(report) != nil {
 			return 2
 		}
-	} else {
+	default:
 		var text bytes.Buffer
 		fmt.Fprintln(&text, report.Draft, report.Plan, report.Mode)
 		counts := map[suite.Status]int{}

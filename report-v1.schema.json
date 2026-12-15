@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/0xkahuna/wag-conformance-suite/main/report-v1.schema.json",
+  "title": "WAG conformance report v1",
+  "type": "object",
+  "required": ["draft", "plan", "mode", "results"],
+  "properties": {
+    "draft": { "type": "string", "minLength": 1 },
+    "plan": { "type": "string", "minLength": 1 },
+    "mode": { "enum": ["plan", "demo", "issuer", "server"] },
+    "results": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "role", "section", "strength", "check", "status", "evidence"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "role": { "enum": ["agent", "issuer", "server", "resource"] },
+          "section": { "type": "string", "minLength": 1 },
+          "strength": { "type": "string", "minLength": 1 },
+          "check": { "type": "string", "minLength": 1 },
+          "status": {
+            "enum": [
+              "PASS",
+              "FAIL",
+              "WARNING",
+              "PROFILE_MISMATCH",
+              "NOT_APPLICABLE",
+              "NOT_TESTED",
+              "INCONCLUSIVE"
+            ]
+          },
+          "evidence": { "type": "string" }
+        }
+      }
+    }
+  }
+}

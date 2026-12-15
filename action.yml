@@ -1,0 +1,17 @@
+name: Set up WAG conformance suite
+description: Build wag from this revision and put it on PATH for subsequent steps
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      with:
+        go-version-file: ${{ github.action_path }}/go.mod
+        cache: false
+    - shell: bash
+      env:
+        GOWORK: 'off'
+      run: |
+        cd "$GITHUB_ACTION_PATH"
+        bin=$(mktemp -d "$RUNNER_TEMP/wag.XXXXXXXX")
+        go build -trimpath -o "$bin/" ./cmd/wag
+        echo "$bin" >> "$GITHUB_PATH"

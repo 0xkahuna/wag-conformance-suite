@@ -11,6 +11,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"encoding/xml"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,6 +49,50 @@ func TestPlan(t *testing.T) {
 type failingWriter struct{}
 
 func (failingWriter) Write([]byte) (int, error) { return 0, os.ErrClosed }
+
+func TestJUnit(t *testing.T) {
+	if run([]string{"plan", "-json", "-junit"}, nil, new(bytes.Buffer)) != 2 || run([]string{"plan", "-junit"}, nil, failingWriter{}) != 2 {
+		t.Fatal("conflicting formats and failed writes must stop the run")
+	}
+	for _, strict := range []bool{false, true} {
+		args := []string{"demo", "-junit"}
+		wantExit, wantFailures := 0, 0
+		if strict {
+			args = append(args, "-strict")
+			wantExit, wantFailures = 1, 1
+		}
+		var out bytes.Buffer
+		if code := run(args, nil, &out); code != wantExit {
+			t.Fatalf("strict=%t: exit %d", strict, code)
+		}
+		var report struct {
+			XMLName  xml.Name `xml:"testsuite"`
+			Tests    int      `xml:"tests,attr"`
+			Failures int      `xml:"failures,attr"`
+			Skipped  int      `xml:"skipped,attr"`
+			Rows     []struct {
+				Name    string  `xml:"name,attr"`
+				Failure *string `xml:"failure"`
+				Skipped *string `xml:"skipped"`
+			} `xml:"testcase"`
+		}
+		if err := xml.Unmarshal(out.Bytes(), &report); err != nil {
+			t.Fatal(err)
+		}
+		if report.Tests != len(report.Rows) || report.Failures != wantFailures || report.Skipped == 0 {
+			t.Fatal("incorrect JUnit counts")
+		}
+		found := false
+		for _, row := range report.Rows {
+			if strings.HasPrefix(row.Name, "AS-20:") {
+				found = (row.Failure != nil) == strict && (row.Skipped != nil) != strict
+			}
+		}
+		if !found {
+			t.Fatal("remediation warning must be skipped by default and fail in strict mode")
+		}
+	}
+}
 
 func TestCheck(t *testing.T) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)

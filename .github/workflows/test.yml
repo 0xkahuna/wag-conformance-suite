@@ -19,6 +19,8 @@ jobs:
       - run: make check
       - run: go test -race ./...
       - run: make fuzz FUZZTIME=5s
+      - uses: ./
+      - run: wag demo -plan wag-02/es256-v1 -json
+      - run: wag demo -junit > "$RUNNER_TEMP/wag.xml"
       - run: go build -o wag ./cmd/wag
-      - run: ./wag demo -plan wag-02/es256-v1 -json
       - run: node interop/peer.mjs

@@ -1,3 +1,4 @@
 /wag
+/dist/
 *.jwt
 *.pem
