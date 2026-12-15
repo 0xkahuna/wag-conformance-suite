@@ -1,5 +1,9 @@
-name: Set up WAG conformance suite
-description: Build wag from this revision and put it on PATH for subsequent steps
+name: WAG Conformance Suite
+description: Set up the WAG CLI to test OAuth Workload Authorization Grant issuers and authorization servers in CI.
+author: big-kahuna-burger
+branding:
+  icon: shield
+  color: blue
 runs:
   using: composite
   steps:

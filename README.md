@@ -1,11 +1,26 @@
-# Workload Authorization Grant conformance suite
+# WAG Conformance Suite
 
 [![WAG profile](https://github.com/0xkahuna/wag-conformance-suite/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/0xkahuna/wag-conformance-suite/actions/workflows/test.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Check a signed workload grant or exercise a complete local exchange with a reference issuer and authorization server. A workload acts as itself. The server trusts its platform once, then decides what each workload can do without registering a client per workload.
+Test OAuth Workload Authorization Grant (WAG) issuers and authorization servers in CI or locally. Check signed grants, track workload identity across key rotation, and verify how a server limits access to a resource.
 
 The baseline is [draft-carleton-workload-authz-grant-02](https://www.ietf.org/archive/id/draft-carleton-workload-authz-grant-02.html), an exploratory Internet-Draft. This suite checks a specific ES256 interoperability profile. Passing is neither IETF certification nor a production readiness assessment.
+
+## Quick start with GitHub Actions
+
+Add these steps to an Ubuntu job. The first step adds `wag` to `PATH`. The second runs a reference exchange using disposable keys, with no checkout, credentials or external server required.
+
+```yaml
+- name: Set up WAG Conformance Suite
+  uses: 0xkahuna/wag-conformance-suite@v0.2.1
+- name: Run reference exchange
+  run: wag demo
+- name: Generate JUnit report
+  run: wag demo -junit > wag-results.xml
+```
+
+The demo tests the reference implementation only. [Connect your provider](#connect-a-provider) to check your own system, or copy the [SHA-pinned workflow](#github-actions) to save the JUnit report as an artifact.
 
 ## Try the exchange
 
