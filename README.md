@@ -1,5 +1,8 @@
 # Workload Authorization Grant conformance suite
 
+[![WAG profile](https://github.com/0xkahuna/wag-conformance-suite/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/0xkahuna/wag-conformance-suite/actions/workflows/test.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
 Check a signed workload grant or exercise a complete local exchange with a reference issuer and authorization server. A workload acts as itself. The server trusts its platform once, then decides what each workload can do without registering a client per workload.
 
 The baseline is [draft-carleton-workload-authz-grant-02](https://www.ietf.org/archive/id/draft-carleton-workload-authz-grant-02.html), an exploratory Internet-Draft. This suite checks a specific ES256 interoperability profile. Passing is neither IETF certification nor a production readiness assessment.
@@ -115,6 +118,8 @@ With Go, Node 24, pnpm and Make installed, run `make fmt` to rewrite files or `m
 Go uses gofumpt with extra rules. Prettier formats the Node fixture, workflows, Markdown and configuration. Editors can read `.editorconfig` for indentation and line endings. `make check` also checks the Node fixture's syntax and runs `make lint`.
 
 `make lint` runs `go vet` and golangci-lint, including its bundled Staticcheck with all checks enabled. [The lint configuration](.golangci.yml) adds checks for response body leaks, error handling, spelling and redundant assignments or conversions. Any `nolint` directive must name the linter and explain the exception.
+
+See [Contributing](CONTRIBUTING.md) for test cases and pull requests. Follow the [security policy](SECURITY.md) to report a vulnerability.
 
 ## License
 
